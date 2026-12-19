@@ -1,55 +1,146 @@
-# Strict Anubis Bot Policy - Block all bots & scrapers
 bots:
-  - name: allow-api
-    action: ALLOW
-    expression:
-      any:
-        - 'path.startsWith("/api/")'
-        - 'path.startsWith("/api2/")'
-
-  - name: allow-git
-    user_agent_regex: "(?i)^git/"
-    action: ALLOW
-
-  # 1. Keep essential infrastructure endpoints working (robots.txt, .well-known, favicon)
-  # Remove this if you literally want to challenge ACME/SSL renewals or favicon fetches
-  - import: (data)/common/keep-internet-working.yaml
-
-  # 2. Import Anubis's built-in blocklists for pathological bots and AI/LLM scrapers
+  # Pathological bots to deny
+  # This correlates to data/bots/_deny-pathological.yaml in the source tree
+  # https://github.com/TecharoHQ/anubis/blob/main/data/bots/_deny-pathological.yaml
   - import: (data)/bots/_deny-pathological.yaml
+  - import: (data)/bots/aggressive-brazilian-scrapers.yaml
+  - import: (data)/common/domain-fronting.yaml
+
+  # Aggressively block AI/LLM related bots/agents by default
   - import: (data)/meta/ai-block-aggressive.yaml
 
-  # 3. Hard-deny empty or missing User-Agent strings
-  - name: deny-empty-ua
-    user_agent_regex: "^$"
+  # Challenge Firefox AI previews
+  - import: (data)/clients/x-firefox-ai.yaml
+
+  # x.ai has a scraper that is killing gitlab instances
+  - import: (data)/crawlers/xai.yaml
+
+  # Allow common "keeping the internet working" routes (well-known, favicon, robots.txt)
+  - import: (data)/common/keep-internet-working.yaml
+
+  # # Punish any bot with "bot" in the user-agent string
+  # # This is known to have a high false-positive rate, use at your own risk
+  - name: generic-bot-catchall
+    user_agent_regex: (?i)(bot|crawler|spider|scraper|slurp|archiver|fetcher|monitor)
     action: DENY
+    #action: CHALLENGE
+    #challenge:
+    #difficulty: 16 # impossible
+    #algorithm: slow # intentionally waste CPU cycles and time
 
-  # 4. Hard-deny common automated HTTP clients, CLI tools, and headless scrapers
-  #- name: deny-cli-and-headless-tools
-  #  user_agent_regex: (?i)(curl|wget|python-requests|python-urllib|httpx|aiohttp|scrapy|go-http-client|java|libwww-perl|headlesschrome|phantomjs|puppeteer|playwright|selenium)
-  #  action: DENY
+  # Generic catchall rule
+  - name: generic-browser
+    user_agent_regex: >-
+      Mozilla|Opera
+    action: WEIGH
+    weight:
+      adjust: 10
 
-  # 5. Hard-deny any request containing common bot/crawler/spider identifiers
-  # Note: Has a high false-positive rate for legitimate link-previewers/RSS readers
-  #- name: deny-generic-bot-catchall
-  #  user_agent_regex: (?i)(bot|crawler|spider|scraper|slurp|archiver|fetcher|monitor|uptime)
-  #  action: DENY
+dnsbl: false
 
-  # 6. Challenge all remaining traffic that claims to be a browser (Mozilla/)
-  # Uses a higher difficulty (5) with the standard fast algorithm to slow down distributed scrapers
-  - name: challenge-browsers-strict
-    user_agent_regex: Mozilla
-    action: CHALLENGE
-    challenge:
-      difficulty: 5
-      algorithm: fast
-
-  # 7. Catch-all: Deny anything else that doesn't present a standard browser User-Agent
-  - name: deny-everything-else
-    user_agent_regex: ".*"
-    action: DENY
-
+## Honeypot configuration
 honeypot:
   enabled: true
+  ## Currently the only supported implementation is the naive method.
+  ## See https://anubis.techaro.lol/docs/admin/honeypot/overview#implementation-notes for more information
   implementation: naive
+  ## Setting ip_log_file makes Anubis log IP addresses that hit honeypot URLs to a file.
+  ## Anubis writes to this file either once per minute or after Anubis records 32
+  ## kilobytes of IP addresses, whichever happens first.
   ip_log_file: /var/log/nginx/honeypot.addrs
+
+# Open Graph passthrough configuration, see here for more information:
+# https://anubis.techaro.lol/docs/admin/configuration/open-graph/
+openGraph:
+  # Enables Open Graph passthrough
+  enabled: false
+  # Enables the use of the HTTP host in the cache key, this enables
+  # caching metadata for multiple http hosts at once.
+  considerHost: false
+  # How long cached OpenGraph metadata should last in memory
+  ttl: 24h
+  # # If set, return these opengraph values instead of looking them up with
+  # # the target service.
+  # #
+  # # Correlates to properties in https://ogp.me/
+  # override:
+  #   # og:title is required, it is the title of the website
+  #   "og:title": "Techaro Anubis"
+  #   "og:description": >-
+  #     Anubis is a Web AI Firewall Utility that helps you fight the bots
+  #     away so that you can maintain uptime at work!
+  #   "description": >-
+  #     Anubis is a Web AI Firewall Utility that helps you fight the bots
+  #     away so that you can maintain uptime at work!
+
+# By default, send HTTP 200 back to clients that either get issued a challenge
+# or a denial. This seems weird, but this is load-bearing due to the fact that
+# the most aggressive scraper bots seem to really, really, want an HTTP 200 and
+# will stop sending requests once they get it.
+status_codes:
+  CHALLENGE: 200
+  DENY: 400
+
+# Anubis can store temporary data in one of a few backends. See the storage
+# backends section of the docs for more information:
+#
+# https://anubis.techaro.lol/docs/admin/policies#storage-backends
+store:
+  backend: memory
+  parameters: {}
+
+# The weight thresholds for when to trigger individual challenges. Any
+# CHALLENGE will take precedence over this.
+#
+# A threshold has four configuration options:
+#
+#   - name: the name that is reported down the stack and used for metrics
+#   - expression: A CEL expression with the request weight in the variable
+#     weight
+#   - action: the Anubis action to apply, similar to in a bot policy
+#   - challenge: which challenge to send to the user, similar to in a bot policy
+#
+# See https://anubis.techaro.lol/docs/admin/configuration/thresholds for more
+# information.
+thresholds:
+  # By default Anubis ships with the following thresholds:
+  - name: minimal-suspicion # This client is likely fine, its soul is lighter than a feather
+    expression: weight <= 0 # a feather weighs zero units
+    action: ALLOW # Allow the traffic through
+  - name: mild-suspicion
+    expression:
+      all:
+        - weight > 0
+        - weight < 10
+    action: CHALLENGE
+    challenge:
+      # https://anubis.techaro.lol/docs/admin/configuration/challenges/metarefresh
+      algorithm: fast
+      difficulty: 3
+  - name: moderate-suspicion
+    expression:
+      all:
+        - weight >= 10
+        - weight < 20
+    action: CHALLENGE
+    challenge:
+      # https://anubis.techaro.lol/docs/admin/configuration/challenges/proof-of-work
+      algorithm: fast
+      difficulty: 4
+  - name: mild-proof-of-work
+    expression:
+      all:
+        - weight >= 20
+        - weight < 30
+    action: CHALLENGE
+    challenge:
+      # https://anubis.techaro.lol/docs/admin/configuration/challenges/proof-of-work
+      algorithm: fast
+      difficulty: 5
+  - name: extreme-suspicion
+    expression: weight >= 30
+    action: CHALLENGE
+    challenge:
+      # https://anubis.techaro.lol/docs/admin/configuration/challenges/proof-of-work
+      algorithm: fast
+      difficulty: 6
