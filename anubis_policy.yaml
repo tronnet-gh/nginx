@@ -1,0 +1,55 @@
+# Strict Anubis Bot Policy - Block all bots & scrapers
+bots:
+  - name: allow-api
+    action: ALLOW
+    expression:
+      any:
+        - 'path.startsWith("/api/")'
+        - 'path.startsWith("/api2/")'
+
+  - name: allow-git
+    user_agent_regex: "(?i)^git/"
+    action: ALLOW
+
+  # 1. Keep essential infrastructure endpoints working (robots.txt, .well-known, favicon)
+  # Remove this if you literally want to challenge ACME/SSL renewals or favicon fetches
+  - import: (data)/common/keep-internet-working.yaml
+
+  # 2. Import Anubis's built-in blocklists for pathological bots and AI/LLM scrapers
+  - import: (data)/bots/_deny-pathological.yaml
+  - import: (data)/meta/ai-block-aggressive.yaml
+
+  # 3. Hard-deny empty or missing User-Agent strings
+  - name: deny-empty-ua
+    user_agent_regex: "^$"
+    action: DENY
+
+  # 4. Hard-deny common automated HTTP clients, CLI tools, and headless scrapers
+  #- name: deny-cli-and-headless-tools
+  #  user_agent_regex: (?i)(curl|wget|python-requests|python-urllib|httpx|aiohttp|scrapy|go-http-client|java|libwww-perl|headlesschrome|phantomjs|puppeteer|playwright|selenium)
+  #  action: DENY
+
+  # 5. Hard-deny any request containing common bot/crawler/spider identifiers
+  # Note: Has a high false-positive rate for legitimate link-previewers/RSS readers
+  #- name: deny-generic-bot-catchall
+  #  user_agent_regex: (?i)(bot|crawler|spider|scraper|slurp|archiver|fetcher|monitor|uptime)
+  #  action: DENY
+
+  # 6. Challenge all remaining traffic that claims to be a browser (Mozilla/)
+  # Uses a higher difficulty (5) with the standard fast algorithm to slow down distributed scrapers
+  - name: challenge-browsers-strict
+    user_agent_regex: Mozilla
+    action: CHALLENGE
+    challenge:
+      difficulty: 5
+      algorithm: fast
+
+  # 7. Catch-all: Deny anything else that doesn't present a standard browser User-Agent
+  - name: deny-everything-else
+    user_agent_regex: ".*"
+    action: DENY
+
+honeypot:
+  enabled: true
+  implementation: naive
+  ip_log_file: /var/log/nginx/honeypot.addrs
