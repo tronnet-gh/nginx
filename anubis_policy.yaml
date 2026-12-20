@@ -42,6 +42,10 @@ bots:
     #difficulty: 16 # impossible
     #algorithm: slow # intentionally waste CPU cycles and time
 
+  - name: allow-cli
+    user_agent_regex: (Uptime-Kuma|git)
+    action: ALLOW
+
   # Generic catchall browser rule
   - name: generic-browser
     user_agent_regex: >-
