@@ -18,6 +18,20 @@ bots:
   # Allow common "keeping the internet working" routes (well-known, favicon, robots.txt)
   - import: (data)/common/keep-internet-working.yaml
 
+  # No browser or well-behaved client leaves out the User-Agent header.
+  - name: deny-empty-user-agent
+    user_agent_regex: "^$"
+    action: DENY
+
+  - name: deny-http-libraries
+    action: DENY
+    expression:
+      all:
+        - 'userAgent.matches("(?i)^(python-requests|python-urllib|python-httpx|aiohttp|scrapy|go-http-client|node-fetch|axios|undici|java/|apache-httpclient|libwww-perl|wget|guzzlehttp|php/|ruby|mechanize)")'
+        - '!path.startsWith("/api/")'
+        - '!path.startsWith("/api2/")'
+        - '!("go-get" in query)'
+
   # # Punish any bot with "bot" in the user-agent string
   # # This is known to have a high false-positive rate, use at your own risk
   - name: generic-bot-catchall
@@ -28,14 +42,14 @@ bots:
     #difficulty: 16 # impossible
     #algorithm: slow # intentionally waste CPU cycles and time
 
-  # Generic catchall rule
+  # Generic catchall browser rule
   - name: generic-browser
     user_agent_regex: >-
       Mozilla|Opera
     action: WEIGH
     weight:
       adjust: 10
-
+    
 dnsbl: false
 
 ## Honeypot configuration
@@ -79,7 +93,7 @@ openGraph:
 # will stop sending requests once they get it.
 status_codes:
   CHALLENGE: 200
-  DENY: 400
+  DENY: 444
 
 # Anubis can store temporary data in one of a few backends. See the storage
 # backends section of the docs for more information:
