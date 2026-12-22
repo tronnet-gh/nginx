@@ -1,4 +1,11 @@
 bots:
+  # Internal services that call the public hostnames (for the certificates).
+  # Relies on OPNsense NAT reflection.
+  - name: allow-internal
+    action: ALLOW
+    remote_addresses:
+      - 10.0.0.0/8
+
   # Pathological bots to deny
   # This correlates to data/bots/_deny-pathological.yaml in the source tree
   # https://github.com/TecharoHQ/anubis/blob/main/data/bots/_deny-pathological.yaml
@@ -18,42 +25,48 @@ bots:
   # Allow common "keeping the internet working" routes (well-known, favicon, robots.txt)
   - import: (data)/common/keep-internet-working.yaml
 
-  # No browser or well-behaved client leaves out the User-Agent header.
-  - name: deny-empty-user-agent
-    user_agent_regex: "^$"
-    action: DENY
-
-  - name: deny-http-libraries
-    action: DENY
+  # git over HTTP (clone, fetch, push) and LFS, on the gitea host only
+  - name: allow-git-http
+    action: ALLOW
     expression:
       all:
-        - 'userAgent.matches("(?i)^(python-requests|python-urllib|python-httpx|aiohttp|scrapy|go-http-client|node-fetch|axios|undici|java/|apache-httpclient|libwww-perl|wget|guzzlehttp|php/|ruby|mechanize)")'
-        - '!path.startsWith("/api/")'
-        - '!path.startsWith("/api2/")'
-        - '!("go-get" in query)'
+        - 'host == "git.tronnet.net"'
+        - 'userAgent.startsWith("git/") || userAgent.startsWith("git-lfs/")'
+        - 'path.matches("^/[^/]+/[^/]+/(info/refs|git-upload-pack|git-receive-pack|info/lfs/)")'
 
-  # # Punish any bot with "bot" in the user-agent string
+  # go get git.tronnet.net/owner/repo (gitea answers these with a small meta page)
+  - name: allow-go-get
+    action: ALLOW
+    expression:
+      all:
+        - 'host == "git.tronnet.net"'
+        - 'userAgent.startsWith("Go-http-client/")'
+        - 'query["go-get"] == "1"'
+
+  # Uptime-Kuma heartbeat checks, on every host
+  - name: allow-uptime-kuma
+    user_agent_regex: ^Uptime-Kuma/
+    action: ALLOW
+
+  # # Punish any bot with common bot names in the user-agent string
   # # This is known to have a high false-positive rate, use at your own risk
   - name: generic-bot-catchall
     user_agent_regex: (?i)(bot|crawler|spider|scraper|slurp|archiver|fetcher|monitor)
     action: DENY
-    #action: CHALLENGE
-    #challenge:
-    #difficulty: 16 # impossible
-    #algorithm: slow # intentionally waste CPU cycles and time
-
-  - name: allow-cli
-    user_agent_regex: (Uptime-Kuma|git)
-    action: ALLOW
 
   # Generic catchall browser rule
   - name: generic-browser
-    user_agent_regex: >-
-      Mozilla|Opera
+    user_agent_regex: ^(Mozilla|Opera)/
     action: WEIGH
     weight:
       adjust: 10
-    
+
+  # Everything still unmatched that doesn't claim to be a browser. Without
+  # this, Anubis allows any request no rule matches.
+  - name: deny-non-browser
+    action: DENY
+    expression: '!userAgent.matches("^(Mozilla|Opera)/")'
+
 dnsbl: false
 
 ## Honeypot configuration
